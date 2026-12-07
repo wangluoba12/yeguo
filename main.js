@@ -1,8 +1,15 @@
-const baseUrl = "https://attract.wgssxzmb.cc";
-const transitUrl = "https://ygdj32.com";
+const baseUrl = "https://yeguodj.com";
+const transitUrls = ["https://ygdj32.com", "https://ygdj33.com"];
 const backupSites = ["https://as.wgssxzmb.cc", "https://anyway.wgssxzmb.cc", "https://analyze.wgssxzmb.cc"];
 const aliases = ["yeguo", "attract.wgssxzmb.cc", "as.wgssxzmb.cc", "anyway.wgssxzmb.cc", "analyze.wgssxzmb.cc", "yeguodj.com", "www.yeguodj.com", "ygdj32.com"];
-const activeSuffixes = [".wgssxzmb.cc", ".ukbitjmg.cc"];
+const activeSuffixes = [".wgssxzmb.cc", ".ukbitjmg.cc", ".qktdibqh.cc", ".jsohgido.cc"];
+const dynamicRefreshMs = 6 * 60 * 60 * 1000;
+const dynamicHostLimit = 8;
+const dynamicSubdomains = true;
+const navigationCacheKey = "navigation";
+const dynamicRefreshKey = "dynamicHostsRefreshedAt";
+const navigationArrayPattern = /\b(?:lineAry|backupLine)\s*=\s*\[([\s\S]*?)\]/g;
+const navigationQuotePattern = /["'`]([^"'`\r\n]+)["'`]/g;
 const userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Mobile/15E148 Safari/604.1";
 const filterFields = ["theme", "setting", "background", "time", "recommend"];
 const accessTtlMs = 12 * 60 * 60 * 1000;
@@ -321,9 +328,34 @@ function validCategory(category) {
   return filterFields.includes(category.slice(0, separator));
 }
 
+function isDynamicHost(hostname) {
+  if (typeof host.dynamicHosts !== "function") {
+    return false;
+  }
+  let entries;
+  try {
+    entries = host.dynamicHosts();
+  } catch (error) {
+    return false;
+  }
+  if (!Array.isArray(entries)) {
+    return false;
+  }
+  hostname = hostname.toLowerCase();
+  for (const entry of entries) {
+    if (typeof entry !== "string" || entry === "") {
+      continue;
+    }
+    if (hostname === entry || dynamicSubdomains && hostname.endsWith("." + entry)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function knownHost(hostname) {
   hostname = hostname.toLowerCase();
-  return aliases.includes(hostname) || activeSuffixes.some((suffix) => hostname.endsWith(suffix));
+  return aliases.includes(hostname) || activeSuffixes.some((suffix) => hostname.endsWith(suffix)) || isDynamicHost(hostname);
 }
 
 function validSite(raw) {
@@ -343,7 +375,7 @@ function activeSite(raw) {
     return false;
   }
   const hostname = address.hostname.toLowerCase();
-  return hostname === "analyze.buxefaex.cc" || activeSuffixes.some((suffix) => hostname.endsWith(suffix));
+  return hostname === "yeguodj.com" || hostname === "www.yeguodj.com" || hostname === "analyze.buxefaex.cc" || isDynamicHost(hostname) || activeSuffixes.some((suffix) => hostname.endsWith(suffix));
 }
 
 function transitDecodedText(body) {
@@ -355,7 +387,154 @@ function transitDecodedText(body) {
       continue;
     }
   }
-  return parts.join("\n");
+  return parts.join("\n").replace(/\\\//g, "/");
+}
+
+function navigationArrayOrigins(text) {
+  const origins = [];
+  for (const match of allMatches(navigationArrayPattern, text, 8)) {
+    for (const entry of allMatches(navigationQuotePattern, match[1], 32)) {
+      const raw = String(entry[1]).replace(/\\\//g, "/").trim();
+      const address = parseAddress(raw);
+      if (!address || !httpAddress(raw) || address.query !== "" || address.fragment !== "") {
+        continue;
+      }
+      const value = address.scheme + "://" + address.host.toLowerCase();
+      if (!origins.includes(value)) {
+        origins.push(value);
+      }
+    }
+  }
+  return origins;
+}
+
+function fetchNavigation() {
+  for (const base of transitUrls) {
+    try {
+      const body = host.fetchText({ url: base + "/", referer: base + "/", noCache: true }).body;
+      const lines = navigationArrayOrigins(transitDecodedText(body));
+      const origins = lines.length > 0 ? lines : transitSites(body);
+      if (origins.length > 0) {
+        return { lines, origins };
+      }
+    } catch (error) {
+      continue;
+    }
+  }
+  return { lines: [], origins: [] };
+}
+
+function navigationData(forceNetwork) {
+  if (!forceNetwork) {
+    const cached = host.cacheGet(navigationCacheKey);
+    if (typeof cached === "string" && cached !== "") {
+      try {
+        const value = JSON.parse(cached);
+        if (isRecord(value) && Array.isArray(value.lines) && Array.isArray(value.origins)) {
+          return value;
+        }
+      } catch (error) {
+      }
+    }
+  }
+  const value = fetchNavigation();
+  if (value.origins.length > 0) {
+    host.cacheSet(navigationCacheKey, JSON.stringify(value), dynamicRefreshMs);
+  }
+  return value;
+}
+
+function dynamicCandidates(origins) {
+  const candidates = [];
+  const add = (hostname) => {
+    if (hostname === "" || candidates.includes(hostname)) {
+      return;
+    }
+    candidates.push(hostname);
+  };
+  for (const origin of origins) {
+    const address = parseAddress(origin);
+    if (!address || !httpAddress(origin)) {
+      continue;
+    }
+    const labels = address.hostname.toLowerCase().split(".");
+    if (labels.length > 2) {
+      add(labels.slice(1).join("."));
+    }
+  }
+  for (const origin of origins) {
+    const address = parseAddress(origin);
+    if (address && httpAddress(origin)) {
+      add(address.hostname.toLowerCase());
+    }
+  }
+  return candidates.slice(0, dynamicHostLimit * 2);
+}
+
+function ensureDynamicHosts(force) {
+  if (typeof host.setDynamicHosts !== "function" || typeof host.dynamicHosts !== "function") {
+    return;
+  }
+  let active = [];
+  try {
+    active = host.dynamicHosts();
+  } catch (error) {
+    active = [];
+  }
+  if (!force && Array.isArray(active) && active.length > 0) {
+    let saved = "";
+    try {
+      saved = host.loadState(dynamicRefreshKey);
+    } catch (error) {
+      saved = "";
+    }
+    const age = Date.now() - Number(saved);
+    if (Number.isFinite(age) && age >= 0 && age < dynamicRefreshMs) {
+      return;
+    }
+  }
+  const candidates = dynamicCandidates(navigationData(true).lines);
+  if (candidates.length === 0) {
+    return;
+  }
+  const accepted = [];
+  for (const candidate of candidates) {
+    if (accepted.length >= dynamicHostLimit) {
+      break;
+    }
+    if (accepted.some((entry) => candidate === entry || dynamicSubdomains && candidate.endsWith("." + entry))) {
+      continue;
+    }
+    try {
+      const updated = host.setDynamicHosts(accepted.concat(candidate));
+      accepted.length = 0;
+      if (Array.isArray(updated)) {
+        for (const value of updated) {
+          accepted.push(value);
+        }
+      } else {
+        accepted.push(candidate);
+      }
+    } catch (error) {
+      continue;
+    }
+  }
+  if (accepted.length > 0) {
+    try {
+      host.saveState(dynamicRefreshKey, String(Date.now()));
+    } catch (error) {
+    }
+  }
+}
+
+function forgetAccess(access) {
+  if (host.cacheGet("access") === JSON.stringify(access)) {
+    host.cacheSet("access", null, 0);
+    try {
+      host.saveState("access", "");
+    } catch (error) {
+    }
+  }
 }
 
 function transitSeedWords(text) {
@@ -395,13 +574,13 @@ function transitSites(body) {
   const sites = [];
   const add = (site) => {
     site = validSite(site);
-    if (site !== "" && site !== transitUrl && !sites.includes(site)) {
+    if (site !== "" && !transitUrls.includes(site) && !sites.includes(site)) {
       sites.push(site);
     }
   };
   for (const match of allMatches(transitLiteralPattern, text, 32)) {
     const parsed = parseAddress(match[0]);
-    if (parsed && activeSuffixes.some((suffix) => parsed.hostname.toLowerCase().endsWith(suffix))) {
+    if (parsed) {
       add(match[0]);
     }
   }
@@ -416,14 +595,6 @@ function transitSites(body) {
     }
   }
   return sites;
-}
-
-function discoverTransitSites() {
-  try {
-    return transitSites(host.fetchText({ url: transitUrl + "/", referer: transitUrl + "/", noCache: true }).body);
-  } catch (error) {
-    return [];
-  }
 }
 
 function validApiBase(base) {
@@ -639,17 +810,15 @@ function discoverConfiguration() {
   for (const site of backupSites) {
     add(site);
   }
+  for (const site of navigationData(false).origins) {
+    add(site);
+  }
   let lastError = null;
-  for (let index = 0; index < sites.length; index++) {
+  for (const site of sites) {
     try {
-      return discoverConfigurationAt(sites[index]);
+      return discoverConfigurationAt(site);
     } catch (error) {
       lastError = error;
-    }
-    if (index === 0) {
-      for (const site of discoverTransitSites()) {
-        add(site);
-      }
     }
   }
   throw joinedError("野果线路暂不可用，请稍后重试", lastError);
@@ -701,6 +870,7 @@ function configuration() {
     if (current !== null) {
       return JSON.parse(current);
     }
+    ensureDynamicHosts(false);
     const access = discoverConfiguration();
     rememberAccess(access);
     return access;
@@ -794,7 +964,16 @@ function decodeResponse(body, access) {
 
 function call(route, parameters) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const access = configuration();
+    let access;
+    try {
+      access = configuration();
+    } catch (error) {
+      if (attempt === 0 && !error.backoff) {
+        ensureDynamicHosts(true);
+        continue;
+      }
+      throw error;
+    }
     const values = { bundleId: "com.pwa.mater", version: "1.3.2", oauth_type: "web", language: "zh", via: "pwa", oauth_id: access.identifier, trace_id: access.identifier, token: "" };
     Object.assign(values, parameters);
     const method = route === "/api/home/contentOptions" ? "GET" : "POST";
@@ -808,17 +987,22 @@ function call(route, parameters) {
       headers["Content-Type"] = "application/x-www-form-urlencoded";
       request.body = encodeQuery(values);
     }
-    const response = host.fetch(request);
+    let response;
+    try {
+      response = host.fetch(request);
+    } catch (error) {
+      if (attempt === 0 && !error.backoff) {
+        forgetAccess(access);
+        ensureDynamicHosts(true);
+        continue;
+      }
+      throw error;
+    }
     const payload = decodeResponse(response.body, access);
     if (payload === null) {
       if (attempt === 0) {
-        if (host.cacheGet("access") === JSON.stringify(access)) {
-          host.cacheSet("access", null, 0);
-          try {
-            host.saveState("access", "");
-          } catch (error) {
-          }
-        }
+        forgetAccess(access);
+        ensureDynamicHosts(true);
         continue;
       }
       throw new Error(decodeFailure);
