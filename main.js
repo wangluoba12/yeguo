@@ -1299,4 +1299,13 @@ module.exports = {
     const media = Object.assign({}, options[0], { variants: options });
     return host.prepareWebMedia(media, channel);
   },
+
+  coverDecrypt() {
+    return {
+      type: "aes-cbc",
+      key: "66356439363564663735333336323730",
+      iv: "39376236303339346162633266626531",
+      padding: "pkcs7",
+    };
+  },
 };

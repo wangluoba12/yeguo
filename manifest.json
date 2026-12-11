@@ -18,7 +18,7 @@
     "httpsOnly": true,
     "includeSubdomains": true
   },
-  "capabilities": ["search"],
+  "capabilities": ["search", "coverDecrypt"],
   "aliases": ["ygdj7.com", "www.ygdj7.com", "ygdj15.com", "www.ygdj15.com", "analyze.buxefaex.cc", "attract.wgssxzmb.cc", "delta.ygrwdsgt.cc", "yeguodj.com", "www.yeguodj.com"],
   "hostSuffixes": [".wgssxzmb.cc", ".ukbitjmg.cc", ".vgbyziuz.cc", ".buxefaex.cc", ".fzchosdi.cc", ".lwblvxvy.cc", ".qktdibqh.cc", ".jsohgido.cc"],
   "baseUrl": "https://yeguodj.com",
