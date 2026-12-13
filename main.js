@@ -1241,7 +1241,6 @@ module.exports = {
         title: truncate(firstNonEmpty(mapString(episode, "title"), "第 " + number.value + " 集"), 256),
         currentEpisode: number.value,
         videoUrl: "yeguo-play://" + id,
-        pageUrl: episodePage(site, sourceId, number.value),
         referer: site + "/",
       });
     }
